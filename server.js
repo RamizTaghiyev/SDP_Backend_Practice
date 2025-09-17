@@ -148,6 +148,11 @@ function sharedPostValidation(req) {
     return errors
 } 
 
+app.get("/post/:id", (req, res) => {
+    const statement = db.prepare("SELECT * FROM posts WHERE id = ?")
+    const post = statement.get(req.params.id)
+})  
+
 app.post("/create-post", mustBeLoggedIn, (req, res) => {
     const errors = sharedPostValidation(req) 
     
@@ -164,8 +169,6 @@ app.post("/create-post", mustBeLoggedIn, (req, res) => {
 
     res.redirect(`/post/${realPost.id}`)
 })
-
-
 
 app.post("/register", (req, res) => {
     const errors = []
