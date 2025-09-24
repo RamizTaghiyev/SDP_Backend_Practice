@@ -1,17 +1,31 @@
 <!DOCTYPE html>
 <html lang="en">
 <%- include('includes/head') %>
- 
-<body>
-    <%- include('includes/header') %>
+
+    <body>
+        <%- include('includes/header') %>
 
 
-<main>
-    <h2>Welcome to your dashboard</h2>
-    <p>
-        Lorem ipsum dolor sit amet consectetur, adipisicing elit. Repellendus velit soluta ab explicabo, labore officiis dicta sequi, iusto possimus temporibus eius quaerat sed assumenda hic illo nobis amet in distinctio?</p>
-</main>
-<%- include('includes/footer') %>
-</body>
+            <main>
+                <% if (posts.length==0) { %>
+                    <h4>Hello <%= user.username %>, you dont have any posts yet...</h4>
+                    <% } else { %>
+                        <h4>Hello <%= user.username %>, here are your posts!</h4>
+                        <% } %>
+
+
+                            <ul>
+                                <% posts.forEach(post=> { %>
+                                    <li><a href="/post/<%= post.id %>">
+                                            <%= post.title %>
+                                        </a> on <%= new Date(post.createDate).getMonth() + 1 %>/<%= new
+                                                Date(post.createDate).getDate() %>/<%= new
+                                                    Date(post.createDate).getFullYear() %>
+                                    </li>
+                                    <% }) %>
+                            </ul>
+            </main>
+            <%- include('includes/footer') %>
+    </body>
+
 </html>
-

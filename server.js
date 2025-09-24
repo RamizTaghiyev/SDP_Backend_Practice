@@ -1,5 +1,6 @@
 require("dotenv").config()
 const jwt = require("jsonwebtoken")
+const marked = require("marked")
 const sanitizeHTML = require('sanitize-html')
 const bcrypt = require("bcrypt")
 const cookieParser = require('cookie-parser')
@@ -35,11 +36,19 @@ createTables()
 // end of db set up  
 
 app.set("view engine", "ejs")
-app.use(express.urlencoded({extended: false}))
+app.use(express.urlencoded({ extended: false }))
 app.use(express.static("public"))
 app.use(cookieParser())
 
 app.use(function (req, res, next) {
+    //make our markdown function available
+    res.locals.filterUserHTML = function(content) {
+        return sanitizeHTML(marked.parse(content), {
+            allowedTags: ["p", "br", "ul", "li", "ol", "strong", "bold", "i", "em", "h1", "h2", "h3", "h4", "h5", "h6"],
+            allowedAttributes: {}
+        })
+    }
+    
     res.locals.errors = []
 
     //try to decode incomign cookie 
@@ -47,7 +56,7 @@ app.use(function (req, res, next) {
     try {
         const decoded = jwt.verify(req.cookies.ourSimpleApp, process.env.JWTSECRET)
         req.user = decoded
-    } catch(err){
+    } catch (err) {
         req.user = false
     }
 
@@ -59,7 +68,9 @@ app.use(function (req, res, next) {
 
 app.get("/", (req, res) => {
     if (req.user) {
-       return res.render("dashboard")
+        const postsStatement = db.prepare("SELECT * FROM posts WHERE authorid = ? ORDER BY createDate DESC")
+        const posts = postsStatement.all(req.user.userid)
+        return res.render("dashboard", { posts })
     }
 
     res.render("homepage")
@@ -69,7 +80,7 @@ app.get("/login", (req, res) => {
     res.render("login")
 })
 
-app.get("/logout", (req,res) => {
+app.get("/logout", (req, res) => {
     res.clearCookie("ourSimpleApp")
     res.redirect("/")
 })
@@ -83,7 +94,7 @@ app.post("/login", (req, res) => {
 
     if (req.body.username.trim() == "") errors = ["Invalid Username or Password"]
     if (req.body.password == "") errors = ["Invalid Username or Password"]
-    
+
     if (errors.length) {
         return res.render("login", { errors })
     }
@@ -107,7 +118,7 @@ app.post("/login", (req, res) => {
     //redirect
 
     const ourTokenValue = jwt.sign(
-        { exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24, skyColor: "blue", userid: userInQuestion.id, username: userInQuestion.username}, process.env.JWTSECRET)
+        { exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24, skyColor: "blue", userid: userInQuestion.id, username: userInQuestion.username }, process.env.JWTSECRET)
 
     res.cookie("ourSimpleApp", ourTokenValue, {
         httpOnly: true,
@@ -139,31 +150,110 @@ function sharedPostValidation(req) {
     if (typeof req.body.body !== "string") req.body.body = ""
 
     // trim - sanitize or stript out the html 
-    req.body.title = sanitizeHTML(req.body.title.trim(), {allowedTags: [], allowedAttributes: {}})
-    req.body.body = sanitizeHTML(req.body.body.trim(), {allowedTags: [], allowedAttributes: {}})
+    req.body.title = sanitizeHTML(req.body.title.trim(), { allowedTags: [], allowedAttributes: {} })
+    req.body.body = sanitizeHTML(req.body.body.trim(), { allowedTags: [], allowedAttributes: {} })
 
     if (!req.body.title) errors.push("You Must Provide a title!!")
     if (!req.body.body) errors.push("You Must Provide content!!")
 
     return errors
-} 
+}
 
-app.get("/post/:id", (req, res) => {
+app.get("/edit-post/:id", mustBeLoggedIn, (req, res) => {
+    //try to look up the post in question 
     const statement = db.prepare("SELECT * FROM posts WHERE id = ?")
     const post = statement.get(req.params.id)
-})  
+
+    //if no post
+    if (!post) {
+        return res.redirect("/")
+    }
+
+    //kick back to the homepage
+    if (post.authorid !== req.user.userid) {
+        return res.redirect("/")
+    }
+
+
+    //otherwise, render the edit post tempalte 
+    res.render("edit-post", {post})
+})
+
+app.post("/edit-post/:id", mustBeLoggedIn, (req, res) => {
+    //try to look up the post in question 
+    const statement = db.prepare("SELECT * FROM posts WHERE id = ?")
+    const post = statement.get(req.params.id)
+
+    //if no post
+    if (!post) {
+        return res.redirect("/")
+    }
+
+    //kick back to the homepage
+    if (post.authorid !== req.user.userid) {
+        return res.redirect("/")
+    }
+
+    const errors = sharedPostValidation(req)
+
+    if (errors.length) {
+        return res.render("edit-post", {errors})
+    }
+
+    const updateStatement = db.prepare("UPDATE posts SET title = ?, body = ? WHERE id = ?")
+    updateStatement.run(req.body.title, req.body.body, req.params.id)
+
+    res.redirect(`/post/${req.params.id}`)
+
+})
+
+app.post("/delete-post/:id", mustBeLoggedIn, (req, res) => {
+    //try to look up the post in question 
+    const statement = db.prepare("SELECT * FROM posts WHERE id = ?")
+    const post = statement.get(req.params.id)
+
+    //if no post
+    if (!post) {
+        return res.redirect("/")
+    }
+
+    //kick back to the homepage
+    if (post.authorid !== req.user.userid) {
+        return res.redirect("/")
+    }
+
+    const deleteStatement = db.prepare("DELETE FROM posts WHERE id = ?")
+    deleteStatement.run(req.params.id)
+
+    res.redirect("/")
+})
+
+app.get("/post/:id", (req, res) => {
+    const statement = db.prepare("SELECT posts.*, users.username FROM posts INNER JOIN users ON posts.authorid = users.id WHERE posts.id = ?")
+    const post = statement.get(req.params.id)
+
+    if (!post) {
+        return res.redirect("/")
+    }
+
+    const isAuthor = post.authorid === req.user.userid
+
+    res.render("single-post", { post, isAuthor })
+})
+
+
 
 app.post("/create-post", mustBeLoggedIn, (req, res) => {
-    const errors = sharedPostValidation(req) 
-    
+    const errors = sharedPostValidation(req)
+
     if (errors.length) {
-        return res.render("create-post", {errors})
+        return res.render("create-post", { errors })
     }
 
     //save into database     
     const ourStatement = db.prepare("INSERT INTO posts (title, body, authorid, createDate) VALUES (?, ?, ?, ?)")
     const result = ourStatement.run(req.body.title, req.body.body, req.user.userid, new Date().toISOString())
-    
+
     const getPostStatement = db.prepare("SELECT * FROM posts WHERE ROWID = ?")
     const realPost = getPostStatement.get(result.lastInsertRowid)
 
@@ -175,17 +265,17 @@ app.post("/register", (req, res) => {
 
     if (typeof req.body.username !== "string") req.body.username = ""
     if (typeof req.body.password !== "string") req.body.password = ""
-    
+
     req.body.username = req.body.username.trim()
 
     if (!req.body.username) errors.push("You must provide a username.")
     if (req.body.username && req.body.username.length < 3) errors.push("Username must be at least 3 character")
     if (req.body.username && req.body.username.length > 10) errors.push("Username cannot exceed 10 character")
-    if (req.body.username && !req.body.username.match(/^[a-zA-Z0-9]+$/)) errors.push("Username can unly contain letters and numbers")    
+    if (req.body.username && !req.body.username.match(/^[a-zA-Z0-9]+$/)) errors.push("Username can unly contain letters and numbers")
 
     //check if username exists already 
 
-    const usernameStatement =db.prepare("SELECT * FROM users WHERE username = ?")
+    const usernameStatement = db.prepare("SELECT * FROM users WHERE username = ?")
     const usernameCheck = usernameStatement.get(req.body.username)
 
     if (usernameCheck) errors.push("That username is aready taken")
@@ -194,9 +284,9 @@ app.post("/register", (req, res) => {
     if (req.body.password && req.body.password.length < 12) errors.push("Password must be at least 12 character")
     if (req.body.password && req.body.password.length > 70) errors.push("Password cannot exceed 70 character")
 
-    if(errors.length) {
+    if (errors.length) {
         return res.render("homepage", { errors })
-    } 
+    }
 
     // save new user into database 
     const salt = bcrypt.genSaltSync(10)
@@ -207,10 +297,10 @@ app.post("/register", (req, res) => {
 
     const lookupStatement = db.prepare("SELECT * FROM users WHERE ROWID = ?")
     const ourUser = lookupStatement.get(result.lastInsertRowid)
-    
+
 
     //log the user in by giving them a cookie
-    const ourTokenValue = jwt.sign({exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24, skyColor: "blue", userid: ourUser.id, username: ourUser.username}, process.env.JWTSECRET)
+    const ourTokenValue = jwt.sign({ exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24, skyColor: "blue", userid: ourUser.id, username: ourUser.username }, process.env.JWTSECRET)
 
     res.cookie("ourSimpleApp", ourTokenValue, {
         httpOnly: true,
